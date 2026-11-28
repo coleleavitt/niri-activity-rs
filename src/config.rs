@@ -1097,10 +1097,8 @@ impl Schedule {
         // to a shift that never started.
         if current >= start {
             self.covers_weekday(dt.weekday())
-        } else if current <= end {
-            self.covers_weekday(dt.weekday().pred())
         } else {
-            false
+            current <= end && self.covers_weekday(dt.weekday().pred())
         }
     }
 

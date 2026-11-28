@@ -78,8 +78,7 @@ pub fn run_migrations(conn: &mut Connection, config: &Config) -> Result<(), Erro
             .collect::<Result<Vec<_>, _>>()?
     };
 
-    if !applied.contains(&"001_fix_historical_categories".to_string())
-        && config.can_reclassify_all()
+    if !applied.iter().any(|i| i == "001_fix_historical_categories") && config.can_reclassify_all()
     {
         let tx = conn.transaction()?;
         let mut updated = 0i64;
@@ -112,7 +111,7 @@ pub fn run_migrations(conn: &mut Connection, config: &Config) -> Result<(), Erro
         }
     }
 
-    if !applied.contains(&"002_apply_title_rules".to_string())
+    if !applied.iter().any(|i| i == "002_apply_title_rules")
         && !config.title_rules.is_empty()
         && config.can_reclassify_all()
     {
@@ -132,7 +131,7 @@ pub fn run_migrations(conn: &mut Connection, config: &Config) -> Result<(), Erro
         }
     }
 
-    if !applied.contains(&"003_app_scoped_title_rules".to_string()) && config.can_reclassify_all() {
+    if !applied.iter().any(|i| i == "003_app_scoped_title_rules") && config.can_reclassify_all() {
         let tx = conn.transaction()?;
         let updated = reclassify_every_page(&tx, config, RECLASSIFY_BATCH_SIZE)?;
 
@@ -149,7 +148,7 @@ pub fn run_migrations(conn: &mut Connection, config: &Config) -> Result<(), Erro
         }
     }
 
-    if !applied.contains(&"004_add_passive_and_jiggler".to_string()) {
+    if !applied.iter().any(|i| i == "004_add_passive_and_jiggler") {
         let tx = conn.transaction()?;
         tx.execute(
             "ALTER TABLE events ADD COLUMN passive_ms INTEGER NOT NULL DEFAULT 0",
@@ -167,7 +166,7 @@ pub fn run_migrations(conn: &mut Connection, config: &Config) -> Result<(), Erro
         tracing::info!("Migration 004: added passive_ms and jiggler_detected columns");
     }
 
-    if !applied.contains(&"005_add_input_offsets".to_string()) {
+    if !applied.iter().any(|i| i == "005_add_input_offsets") {
         let tx = conn.transaction()?;
         tx.execute("ALTER TABLE events ADD COLUMN input_offsets BLOB", [])?;
         tx.execute(
@@ -180,7 +179,7 @@ pub fn run_migrations(conn: &mut Connection, config: &Config) -> Result<(), Erro
         );
     }
 
-    if !applied.contains(&"007_add_sent_reports".to_string()) {
+    if !applied.iter().any(|i| i == "007_add_sent_reports") {
         let tx = conn.transaction()?;
         tx.execute(
             "CREATE TABLE IF NOT EXISTS sent_reports (
@@ -200,7 +199,10 @@ pub fn run_migrations(conn: &mut Connection, config: &Config) -> Result<(), Erro
         tracing::info!("Migration 007: added sent_reports table for automated scheduling");
     }
 
-    if !applied.contains(&"006_add_granular_input_metrics".to_string()) {
+    if !applied
+        .iter()
+        .any(|i| i == "006_add_granular_input_metrics")
+    {
         let tx = conn.transaction()?;
         tx.execute(
             "ALTER TABLE events ADD COLUMN backspace_count INTEGER NOT NULL DEFAULT 0",
@@ -242,7 +244,7 @@ pub fn run_migrations(conn: &mut Connection, config: &Config) -> Result<(), Erro
         tracing::info!("Migration 006: added granular input metrics columns");
     }
 
-    if !applied.contains(&"008_add_project_column".to_string()) {
+    if !applied.iter().any(|i| i == "008_add_project_column") {
         let tx = conn.transaction()?;
         tx.execute("ALTER TABLE events ADD COLUMN project TEXT", [])?;
         tx.execute(
@@ -257,7 +259,7 @@ pub fn run_migrations(conn: &mut Connection, config: &Config) -> Result<(), Erro
         tracing::info!("Migration 008: added project column and index");
     }
 
-    if !applied.contains(&"009_add_git_branch_column".to_string()) {
+    if !applied.iter().any(|i| i == "009_add_git_branch_column") {
         let tx = conn.transaction()?;
         tx.execute("ALTER TABLE events ADD COLUMN git_branch TEXT", [])?;
         tx.execute(
@@ -268,7 +270,7 @@ pub fn run_migrations(conn: &mut Connection, config: &Config) -> Result<(), Erro
         tracing::info!("Migration 009: added git_branch column");
     }
 
-    if !applied.contains(&"010_add_agent_ms_column".to_string()) {
+    if !applied.iter().any(|i| i == "010_add_agent_ms_column") {
         let tx = conn.transaction()?;
         // Rows written before this migration have no measurement, which is
         // not the same as measuring zero agent time; NULL keeps that
@@ -282,7 +284,7 @@ pub fn run_migrations(conn: &mut Connection, config: &Config) -> Result<(), Erro
         tracing::info!("Migration 010: added agent_ms column");
     }
 
-    if !applied.contains(&"011_index_pending_agent_ms".to_string()) {
+    if !applied.iter().any(|i| i == "011_index_pending_agent_ms") {
         let tx = conn.transaction()?;
         // Partial rather than a plain index on agent_ms: only unmeasured rows
         // are ever looked up this way, so indexing the rest would cost space
@@ -300,7 +302,7 @@ pub fn run_migrations(conn: &mut Connection, config: &Config) -> Result<(), Erro
         tracing::info!("Migration 011: indexed events pending agent measurement");
     }
 
-    if !applied.contains(&"012_add_scheduled_report_jobs".to_string()) {
+    if !applied.iter().any(|i| i == "012_add_scheduled_report_jobs") {
         let tx = conn.transaction()?;
         tx.execute_batch(
             "CREATE TABLE scheduled_report_jobs (
