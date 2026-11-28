@@ -1,4 +1,4 @@
-msrv = "1.85"
+msrv = "1.88"
 allow-print-in-tests = true
 allow-dbg-in-tests = true
 allow-unwrap-in-tests = true

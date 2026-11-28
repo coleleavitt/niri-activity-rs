@@ -121,7 +121,7 @@ impl AgentMonitor {
         let mut seen = HashSet::new();
         self.database_patterns
             .iter()
-            .flat_map(|pattern| expand_database_paths(pattern))
+            .flat_map(|pattern| harness::resolve(pattern))
             .filter(|path| seen.insert(path.clone()))
             .collect()
     }
@@ -287,57 +287,6 @@ fn path_with_suffix(path: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(value)
 }
 
-fn expand_tilde(path: &str) -> Option<PathBuf> {
-    if path.starts_with("~/") {
-        std::env::var("HOME")
-            .ok()
-            .map(|home| PathBuf::from(home).join(&path[2..]))
-    } else if path == "~" {
-        std::env::var("HOME").ok().map(PathBuf::from)
-    } else {
-        Some(PathBuf::from(path))
-    }
-}
-
-fn expand_database_paths(path: &str) -> Vec<PathBuf> {
-    let Some(expanded) = expand_tilde(path) else {
-        return Vec::new();
-    };
-
-    let Some(file_name) = expanded.file_name().and_then(|name| name.to_str()) else {
-        return vec![expanded];
-    };
-    if !file_name.contains('*') {
-        return vec![expanded];
-    }
-
-    let parent = expanded.parent().unwrap_or_else(|| Path::new("."));
-    let Ok(entries) = fs::read_dir(parent) else {
-        return Vec::new();
-    };
-
-    entries
-        .flatten()
-        .map(|entry| entry.path())
-        .filter(|candidate| {
-            candidate
-                .file_name()
-                .and_then(|name| name.to_str())
-                .is_some_and(|name| matches_single_wildcard(name, file_name))
-        })
-        .collect()
-}
-
-fn matches_single_wildcard(name: &str, pattern: &str) -> bool {
-    let Some((prefix, suffix)) = pattern.split_once('*') else {
-        return name == pattern;
-    };
-    !suffix.contains('*')
-        && name.len() >= prefix.len().saturating_add(suffix.len())
-        && name.starts_with(prefix)
-        && name.ends_with(suffix)
-}
-
 fn jfc_streaming_title_active(title: &str) -> bool {
     let Some(rest) = title.trim_start().strip_prefix("\u{25cf} ") else {
         return false;
@@ -475,14 +424,6 @@ mod tests {
         assert!(monitor.check_opencode_db(&path));
 
         let _ = fs::remove_file(path);
-    }
-
-    #[test]
-    fn wildcard_prefix_and_suffix_must_not_overlap() {
-        assert!(matches_single_wildcard("opencode.db", "opencode*.db"));
-        assert!(matches_single_wildcard("opencode-2.db", "opencode*.db"));
-        assert!(!matches_single_wildcard("abc", "ab*bc"));
-        assert!(!matches_single_wildcard("anything", "a*b*c"));
     }
 
     #[test]
@@ -698,7 +639,7 @@ mod tests {
         fs::write(&backup, []).expect("write backup");
         fs::write(&wal, []).expect("write wal");
 
-        let mut paths = expand_database_paths(&format!("{}/opencode*.db", dir.display()));
+        let mut paths = harness::resolve(&format!("{}/opencode*.db", dir.display()));
         paths.sort();
 
         let mut expected = vec![local, main];

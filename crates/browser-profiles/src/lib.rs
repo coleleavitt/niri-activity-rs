@@ -270,6 +270,9 @@ pub fn referrer_edges() -> Result<HashMap<(String, String), usize>> {
             continue;
         };
         for record in records {
+            if record.visit_type == VisitType::Subframe {
+                continue;
+            }
             if let (Some(from), Some(to)) = (record.referrer_domain(), record.domain()) {
                 *edges.entry((from, to)).or_default() += 1;
             }

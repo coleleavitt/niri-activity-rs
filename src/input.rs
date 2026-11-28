@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use input::event::device::DeviceEvent;
 use input::event::keyboard::{KeyState, KeyboardEventTrait};
 use input::event::pointer::{Axis, ButtonState, PointerScrollEvent};
+use input::event::touch::TouchEvent;
 use input::event::{Event, KeyboardEvent, PointerEvent};
 use input::{Libinput, LibinputInterface};
 use libc::{O_ACCMODE, O_RDONLY, O_RDWR, O_WRONLY};
@@ -512,7 +513,11 @@ fn unified_input_loop(
 
     let mut kb_tracker = IntervalTracker::new(jiggler_config);
     let mut mouse_tracker = IntervalTracker::new(jiggler_config);
-    let mut last_mouse_tracker_ms: u64 = 0;
+    let mut last_motion_ms: Option<u64> = None;
+    // Motion separated by less than this belongs to one burst. Continuous
+    // movement must not be sampled on a clock, or the samples come out evenly
+    // spaced and look like a jiggler.
+    const MOTION_BURST_GAP_MS: u64 = 500;
     let mut last_jiggler_check = Instant::now();
 
     let mut motion_dx: f64 = 0.0;
@@ -643,11 +648,12 @@ fn unified_input_loop(
                                     motion_window_start_ms = now;
                                 }
 
-                                if jiggler_enabled
-                                    && now.saturating_sub(last_mouse_tracker_ms) >= 1000
-                                {
+                                let burst_start = last_motion_ms.is_none_or(|last| {
+                                    now.saturating_sub(last) >= MOTION_BURST_GAP_MS
+                                });
+                                last_motion_ms = Some(now);
+                                if jiggler_enabled && burst_start {
                                     mouse_tracker.record(now);
-                                    last_mouse_tracker_ms = now;
                                 }
                             }
                         }
@@ -695,6 +701,11 @@ fn unified_input_loop(
 
                         Event::Pointer(PointerEvent::ScrollContinuous(s)) => {
                             handle_continuous_scroll(&s, &mut v_accum, &mut h_accum, counters, now);
+                        }
+
+                        Event::Touch(TouchEvent::Down(_)) => {
+                            counters.mouse_clicks.fetch_add(1, Ordering::Release);
+                            counters.last_activity_ms.store(now, Ordering::Release);
                         }
 
                         Event::Device(DeviceEvent::Added(_)) => {

@@ -152,7 +152,13 @@ pub fn run_tui_range(range: TimeRange) -> Result<(), Error> {
     let mut app = TuiApp::load(range)?;
     // try_init also installs a panic hook that restores the terminal and then
     // runs the previous hook.
-    let terminal = ratatui::try_init()?;
+    let terminal = match ratatui::try_init() {
+        Ok(terminal) => terminal,
+        Err(err) => {
+            ratatui::restore();
+            return Err(err.into());
+        }
+    };
     let result = run_loop(&mut app, terminal);
     ratatui::restore();
     result

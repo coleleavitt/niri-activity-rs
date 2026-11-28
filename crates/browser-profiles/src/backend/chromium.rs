@@ -23,6 +23,26 @@ const VISITS: &str = "SELECT u.url, u.title, v.visit_time, v.transition, r.url, 
                       WHERE u.url IS NOT NULL \
                       ORDER BY v.visit_time, v.id";
 
+// Older Chromium schemas predate `visits.visit_duration`.
+const VISITS_NO_DURATION: &str = "SELECT u.url, u.title, v.visit_time, v.transition, r.url, 0 \
+                                  FROM visits v \
+                                  JOIN urls u ON u.id = v.url \
+                                  LEFT JOIN visits pv ON pv.id = v.from_visit \
+                                  LEFT JOIN urls r ON r.id = pv.url \
+                                  WHERE u.url IS NOT NULL \
+                                  ORDER BY v.visit_time, v.id";
+
+fn has_column(conn: &Connection, table: &str, column: &str) -> rusqlite::Result<bool> {
+    let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
+    let names = stmt.query_map([], |row| row.get::<_, String>(1))?;
+    for name in names {
+        if name? == column {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 const DOWNLOADS: &str = "SELECT COALESCE(\
                                 (SELECT c.url FROM downloads_url_chains c \
                                  WHERE c.id = d.id \
@@ -69,7 +89,12 @@ pub fn read_urls(conn: &Connection) -> Result<Vec<Visit>> {
 }
 
 pub fn read_visit_records(conn: &Connection) -> Result<Vec<VisitRecord>> {
-    let mut stmt = conn.prepare(VISITS)?;
+    let query = if has_column(conn, "visits", "visit_duration")? {
+        VISITS
+    } else {
+        VISITS_NO_DURATION
+    };
+    let mut stmt = conn.prepare(query)?;
     let rows = stmt.query_map([], |row| {
         Ok((
             sql::text(row, 0)?,
@@ -211,6 +236,25 @@ mod tests {
         );
         // Zero duration means "unknown", not "instantaneous".
         assert_eq!(records[1].duration, None);
+    }
+
+    #[test]
+    fn visits_read_from_schema_without_visit_duration() {
+        let conn = Connection::open_in_memory().expect("in-memory db");
+        conn.execute_batch(&format!(
+            "CREATE TABLE urls (id INTEGER PRIMARY KEY, url TEXT, title TEXT,
+                visit_count INTEGER, last_visit_time INTEGER, typed_count INTEGER);
+             INSERT INTO urls VALUES (1,'https://example.com/a','Example',1,{t},0);
+             CREATE TABLE visits (id INTEGER PRIMARY KEY, url INTEGER, visit_time INTEGER,
+                from_visit INTEGER, transition INTEGER);
+             INSERT INTO visits VALUES (10,1,{t},0,0);",
+            t = WEBKIT_2026,
+        ))
+        .expect("seed");
+
+        let records = read_visit_records(&conn).expect("read");
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].duration, None);
     }
 
     #[test]

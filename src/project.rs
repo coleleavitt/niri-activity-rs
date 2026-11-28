@@ -18,6 +18,7 @@ const PROJECT_MARKERS: &[&str] = &[
     "pom.xml",
     "build.gradle",
     "requirements.txt",
+    "pyproject.toml",
     "Pipfile",
     "composer.json",
     "Gemfile",

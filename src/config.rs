@@ -95,7 +95,7 @@ pub struct JigglerConfig {
     /// Observation window in seconds (default: 600 = 10 min).
     #[serde(default = "default_jiggler_window")]
     pub window_secs: u64,
-    /// Minimum events in the window before detection triggers (default: 5).
+    /// Minimum events in the window before detection triggers (default: 10).
     #[serde(default = "default_jiggler_min_events")]
     pub min_events: usize,
     /// If max_interval - min_interval < this (ms), flag as artificial (default:
@@ -983,8 +983,7 @@ impl Config {
     /// afterwards from a genuine classification. Incomplete evidence therefore
     /// blocks the rewrite instead of approximating it.
     pub fn can_reclassify_all(&self) -> bool {
-        self.domain_rules.is_empty()
-            || (!self.title_domains.is_empty() && self.title_domains_complete)
+        self.domain_rules.is_empty() || self.title_domains_complete
     }
 
     /// Whether browser history saw this title but could not resolve which
@@ -1103,8 +1102,19 @@ impl Schedule {
     }
 
     fn covers_weekday(&self, weekday: chrono::Weekday) -> bool {
-        let name = weekday.to_string();
-        self.days.iter().any(|day| day.eq_ignore_ascii_case(&name))
+        let short = weekday.to_string();
+        let full = match weekday {
+            chrono::Weekday::Mon => "Monday",
+            chrono::Weekday::Tue => "Tuesday",
+            chrono::Weekday::Wed => "Wednesday",
+            chrono::Weekday::Thu => "Thursday",
+            chrono::Weekday::Fri => "Friday",
+            chrono::Weekday::Sat => "Saturday",
+            chrono::Weekday::Sun => "Sunday",
+        };
+        self.days
+            .iter()
+            .any(|day| day.eq_ignore_ascii_case(&short) || day.eq_ignore_ascii_case(full))
     }
 
     pub fn count_workdays(

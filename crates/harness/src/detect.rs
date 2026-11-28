@@ -363,7 +363,11 @@ pub fn signal_active(signal: Signal, window: Duration) -> bool {
         Signal::Database(_) => database_written_within(&path, window),
         Signal::LogFile(_) => written_within(&path, window),
         Signal::LogDir(_) => dir_written_within(&path, window),
-        Signal::PrimeTrace(_) => window != Duration::ZERO && prime_trace_has_open_prompt(&path),
+        Signal::PrimeTrace(_) => {
+            window != Duration::ZERO
+                && written_within(&path, window)
+                && prime_trace_has_open_prompt(&path)
+        }
     })
 }
 
