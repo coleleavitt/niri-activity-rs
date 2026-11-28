@@ -169,10 +169,10 @@ fn timestamp_field(line: &str) -> Option<i64> {
     for key in ["\"timestamp\":\"", "\"ts\":\""] {
         if let Some(start) = line.find(key) {
             let rest = &line[start + key.len()..];
-            if let Some(end) = rest.find('"') {
-                if let Some(secs) = parse_rfc3339(&rest[..end]) {
-                    return Some(secs);
-                }
+            if let Some(end) = rest.find('"')
+                && let Some(secs) = parse_rfc3339(&rest[..end])
+            {
+                return Some(secs);
             }
         }
     }
@@ -284,10 +284,11 @@ fn scan_log(path: &Path, since: i64, until: i64, busy: &mut BusyMinutes) {
                 return;
             }
         };
-        if let Some(secs) = timestamp_field(&line) {
-            if secs >= since && secs < until {
-                busy.insert(secs);
-            }
+        if let Some(secs) = timestamp_field(&line)
+            && secs >= since
+            && secs < until
+        {
+            busy.insert(secs);
         }
     }
 }
@@ -331,10 +332,11 @@ fn scan_prime_log(path: &Path, since: i64, until: i64, busy: &mut BusyMinutes) {
                 return;
             }
         };
-        if let Some(secs) = prime_message_timestamp(&line) {
-            if secs >= since && secs < until {
-                busy.insert(secs);
-            }
+        if let Some(secs) = prime_message_timestamp(&line)
+            && secs >= since
+            && secs < until
+        {
+            busy.insert(secs);
         }
     }
 }
