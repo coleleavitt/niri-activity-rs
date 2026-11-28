@@ -239,47 +239,47 @@ impl IntervalTracker {
     }
 
     fn is_artificial(&self) -> bool {
-        if self.timestamps_ms.len() < self.min_events {
-            return false;
-        }
-
-        let first = match self.timestamps_ms.front().copied() {
-            Some(v) => v,
-            None => return false,
-        };
-        let last = match self.timestamps_ms.back().copied() {
-            Some(v) => v,
-            None => return false,
-        };
-        let span_ms = last.saturating_sub(first);
         // Require events spread across at least 60 seconds — bursts after idle
         // recovery or rapid clicking shouldn't trigger jiggler
         // detection.
         const MIN_SPAN_MS: u64 = 60_000;
+        // A handful of evenly spaced events happens by chance; a jiggler
+        // produces a long regular run.
+        const MIN_INTERVALS: usize = 10;
+
+        if self.timestamps_ms.len() < self.min_events {
+            return false;
+        }
+
+        let Some(first) = self.timestamps_ms.front().copied() else {
+            return false;
+        };
+        let Some(last) = self.timestamps_ms.back().copied() else {
+            return false;
+        };
+        let span_ms = last.saturating_sub(first);
         if span_ms < MIN_SPAN_MS {
             return false;
         }
 
         let mut min_interval = u64::MAX;
         let mut max_interval = 0u64;
-        let mut has_intervals = false;
+        let mut intervals = 0usize;
 
-        let ts: Vec<u64> = self.timestamps_ms.iter().copied().collect();
-        for pair in ts.windows(2) {
-            let interval = pair[1].saturating_sub(pair[0]);
-            if interval == 0 {
-                continue;
+        let mut prev: Option<u64> = None;
+        for &timestamp in &self.timestamps_ms {
+            if let Some(p) = prev {
+                let interval = timestamp.saturating_sub(p);
+                if interval > 0 {
+                    intervals += 1;
+                    min_interval = min_interval.min(interval);
+                    max_interval = max_interval.max(interval);
+                }
             }
-            has_intervals = true;
-            if interval < min_interval {
-                min_interval = interval;
-            }
-            if interval > max_interval {
-                max_interval = interval;
-            }
+            prev = Some(timestamp);
         }
 
-        if !has_intervals {
+        if intervals < MIN_INTERVALS {
             return false;
         }
 
@@ -332,13 +332,12 @@ fn record_qualifying_motion(counters: &InputCounters, now: u64) {
     counters.last_activity_ms.store(now, Ordering::Release);
 }
 
-/// Detect if any jiggler/artificial input software is currently running.
-pub fn scan_jiggler_processes(blacklist: &[String]) -> bool {
+/// Return the `comm` of the first running process on the blacklist, if any.
+pub fn scan_jiggler_processes(blacklist: &[String]) -> Option<String> {
     let _linkscope_jiggler_scan = linkscope::phase("input.jiggler_proc_scan");
     linkscope::record_items("input.jiggler_proc_scan", 1);
-    let entries = match std::fs::read_dir("/proc") {
-        Ok(e) => e,
-        Err(_) => return false,
+    let Ok(entries) = std::fs::read_dir("/proc") else {
+        return None;
     };
 
     for entry in entries.flatten() {
@@ -353,11 +352,46 @@ pub fn scan_jiggler_processes(blacklist: &[String]) -> bool {
         if let Ok(comm) = std::fs::read_to_string(&comm_path) {
             let comm = comm.trim();
             if blacklist.iter().any(|b| comm.eq_ignore_ascii_case(b)) {
-                return true;
+                return Some(comm.to_string());
             }
         }
     }
-    false
+    None
+}
+
+/// Debounces process-scan hits so a short-lived tool invocation (for example
+/// an agent running `xdotool` once) does not flag the session. Only a process
+/// seen on consecutive scans counts as a running jiggler.
+struct ProcessDebounce {
+    required_hits: u32,
+    streak: u32,
+    confirmed: Option<String>,
+}
+
+impl ProcessDebounce {
+    const fn new(required_hits: u32) -> Self {
+        Self {
+            required_hits,
+            streak: 0,
+            confirmed: None,
+        }
+    }
+
+    fn observe(&mut self, found: Option<String>) -> bool {
+        if let Some(name) = found {
+            self.streak = self.streak.saturating_add(1);
+            if self.streak >= self.required_hits && self.confirmed.is_none() {
+                tracing::info!(process = %name, "jiggler process detected");
+                self.confirmed = Some(name);
+            }
+        } else {
+            self.streak = 0;
+            if let Some(name) = self.confirmed.take() {
+                tracing::info!(process = %name, "jiggler process no longer running");
+            }
+        }
+        self.confirmed.is_some()
+    }
 }
 
 fn handle_finger_scroll(
@@ -710,19 +744,13 @@ pub fn start_idle_monitor(
         if let Err(e) = thread::Builder::new()
             .name("jiggler-scan".into())
             .spawn(move || {
-                let mut jiggler_iterations: u64 = 0;
-                const MAX_JIGGLER_ITERATIONS: u64 = u64::MAX;
+                let mut debounce = ProcessDebounce::new(2);
                 loop {
-                    jiggler_iterations = jiggler_iterations.saturating_add(1);
-                    if jiggler_iterations == MAX_JIGGLER_ITERATIONS {
-                        tracing::warn!("jiggler scan loop reached iteration limit, exiting");
-                        break;
-                    }
-                    let found = scan_jiggler_processes(&blacklist);
+                    let running = debounce.observe(scan_jiggler_processes(&blacklist));
                     counters_jiggler
                         .jiggler_process
-                        .store(found, Ordering::Release);
-                    thread::sleep(Duration::from_secs(30));
+                        .store(running, Ordering::Release);
+                    thread::sleep(Duration::from_secs(15));
                 }
             })
         {
@@ -843,10 +871,14 @@ mod tests {
         })
     }
 
+    fn evenly_spaced() -> impl Iterator<Item = u64> {
+        (0..=12).map(|i| i * 5_000)
+    }
+
     #[test]
     fn interval_tracker_prunes_at_evaluation_time() {
         let mut tracker = tracker(120, 3);
-        for timestamp in [0, 30_000, 60_000] {
+        for timestamp in evenly_spaced() {
             tracker.record(timestamp);
         }
         assert!(tracker.is_artificial());
@@ -854,7 +886,7 @@ mod tests {
         tracker.prune(180_001);
 
         assert!(!tracker.is_artificial());
-        assert!(tracker.timestamps_ms.is_empty());
+        assert_eq!(tracker.timestamps_ms.len(), 0);
     }
 
     #[test]
@@ -910,7 +942,7 @@ mod tests {
         let mut keyboard = tracker(120, 3);
         let mut mouse = tracker(120, 3);
         let counters = InputCounters::new();
-        for timestamp in [0, 30_000, 60_000] {
+        for timestamp in evenly_spaced() {
             keyboard.record(timestamp);
             counters
                 .last_keyboard_ms
@@ -932,7 +964,7 @@ mod tests {
         let mut keyboard = tracker(120, 3);
         let mut mouse = tracker(120, 3);
         let counters = InputCounters::new();
-        for timestamp in [0, 30_000, 60_000] {
+        for timestamp in evenly_spaced() {
             keyboard.record(timestamp);
         }
 
@@ -941,5 +973,46 @@ mod tests {
 
         update_jiggler_pattern(&mut keyboard, &mut mouse, &counters, 180_001);
         assert!(!counters.jiggler_pattern.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn few_intervals_are_not_artificial() {
+        let mut tracker = tracker(120, 3);
+        for timestamp in [0, 30_000, 60_000] {
+            tracker.record(timestamp);
+        }
+        assert!(!tracker.is_artificial());
+    }
+
+    #[test]
+    fn varied_human_intervals_are_not_artificial() {
+        let mut tracker = tracker(120, 3);
+        let mut t = 0;
+        for gap in [
+            3_100, 7_400, 1_200, 9_800, 4_300, 6_600, 2_900, 8_100, 5_500, 3_700, 7_000, 4_900,
+        ] {
+            t += gap;
+            tracker.record(t);
+        }
+        assert!(!tracker.is_artificial());
+    }
+
+    #[test]
+    fn process_debounce_requires_consecutive_hits() {
+        let mut debounce = ProcessDebounce::new(2);
+        let hit = || Some("xdotool".to_string());
+
+        assert!(
+            !debounce.observe(hit()),
+            "a single transient hit is ignored"
+        );
+        assert!(!debounce.observe(None));
+        assert!(!debounce.observe(hit()), "hit/miss/hit does not confirm");
+        assert!(debounce.observe(hit()), "two consecutive hits confirm");
+        assert!(debounce.observe(hit()));
+        assert!(
+            !debounce.observe(None),
+            "clears as soon as the process is gone"
+        );
     }
 }

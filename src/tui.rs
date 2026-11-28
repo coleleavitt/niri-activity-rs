@@ -367,6 +367,14 @@ fn render_metrics_summary(app: &TuiApp, area: Rect, frame: &mut Frame) {
             ),
             Span::raw("  "),
             Span::styled(
+                format!(
+                    "Engaged: {}",
+                    fmt_duration(m.productive_active_ms + m.productive_agent_wait_ms)
+                ),
+                THEME.productive,
+            ),
+            Span::raw("  "),
+            Span::styled(
                 format!("Passive: {}", fmt_duration(m.productive_passive_ms)),
                 THEME.neutral,
             ),
@@ -740,6 +748,11 @@ fn render_overview(app: &TuiApp, rpt: &ReportData, area: Rect, frame: &mut Frame
                 ),
                 THEME.productive,
             ),
+            Span::raw("   Engaged: "),
+            Span::styled(
+                pct(rpt.active_ms + rpt.agent_wait_ms, total),
+                THEME.productive,
+            ),
             Span::raw("   Passive: "),
             Span::styled(fmt_duration(rpt.passive_ms), THEME.neutral),
             Span::raw("   Idle: "),
@@ -783,6 +796,7 @@ fn render_categories(rpt: &ReportData, area: Rect, frame: &mut Frame) {
         Cell::from("Bar").style(THEME.table_header),
         Cell::from("Time").style(THEME.table_header),
         Cell::from("Active %").style(THEME.table_header),
+        Cell::from("Engaged %").style(THEME.table_header),
     ]);
 
     let rows: Vec<Row> = rpt
@@ -803,6 +817,7 @@ fn render_categories(rpt: &ReportData, area: Rect, frame: &mut Frame) {
                 Cell::from(Line::from(bar_span)),
                 Cell::from(fmt_duration(c.total_ms)).style(THEME.value),
                 Cell::from(pct(c.active_ms, c.total_ms)).style(THEME.value_dim),
+                Cell::from(pct(c.active_ms + c.agent_wait_ms, c.total_ms)).style(THEME.value_dim),
             ])
         })
         .collect();
@@ -812,6 +827,7 @@ fn render_categories(rpt: &ReportData, area: Rect, frame: &mut Frame) {
         [
             Constraint::Length(14),
             Constraint::Length(27),
+            Constraint::Length(10),
             Constraint::Length(10),
             Constraint::Min(10),
         ],
@@ -832,30 +848,36 @@ fn render_daily(rpt: &ReportData, area: Rect, frame: &mut Frame) {
         Cell::from("Date").style(THEME.table_header),
         Cell::from("Time").style(THEME.table_header),
         Cell::from("Active").style(THEME.table_header),
+        Cell::from("Engaged").style(THEME.table_header),
         Cell::from("Keys").style(THEME.table_header),
     ]);
+
+    let ratio_style = |ms: i64, total_ms: i64| {
+        let ratio = if total_ms > 0 {
+            ms as f64 / total_ms as f64 * 100.0
+        } else {
+            0.0
+        };
+        if ratio >= 60.0 {
+            THEME.productive
+        } else if ratio >= 30.0 {
+            THEME.neutral
+        } else {
+            THEME.unproductive
+        }
+    };
 
     let rows: Vec<Row> = rpt
         .daily
         .iter()
         .map(|d| {
-            let active_pct = if d.total_ms > 0 {
-                d.active_ms as f64 / d.total_ms as f64 * 100.0
-            } else {
-                0.0
-            };
-            let active_style = if active_pct >= 60.0 {
-                THEME.productive
-            } else if active_pct >= 30.0 {
-                THEME.neutral
-            } else {
-                THEME.unproductive
-            };
-
+            let engaged_ms = d.active_ms + d.agent_wait_ms;
             Row::new(vec![
                 Cell::from(d.date.as_str()).style(THEME.value_dim),
                 Cell::from(fmt_duration(d.total_ms)).style(THEME.value),
-                Cell::from(pct(d.active_ms, d.total_ms)).style(active_style),
+                Cell::from(pct(d.active_ms, d.total_ms))
+                    .style(ratio_style(d.active_ms, d.total_ms)),
+                Cell::from(pct(engaged_ms, d.total_ms)).style(ratio_style(engaged_ms, d.total_ms)),
                 Cell::from(format!("{}", d.keystrokes)).style(THEME.value_dim),
             ])
         })
@@ -866,6 +888,7 @@ fn render_daily(rpt: &ReportData, area: Rect, frame: &mut Frame) {
         [
             Constraint::Length(12),
             Constraint::Length(10),
+            Constraint::Length(8),
             Constraint::Length(8),
             Constraint::Min(6),
         ],
@@ -951,6 +974,7 @@ mod tests {
                 productive_active_ms: 0,
                 productive_passive_ms: 0,
                 productive_idle_ms: 0,
+                productive_agent_wait_ms: 0,
             }),
             timeline: Some(TimelineData {
                 date: NaiveDate::from_ymd_opt(2026, 1, 2).unwrap(),

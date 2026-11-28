@@ -194,3 +194,20 @@ fn arbitrary_slice_boundaries_conserve_presence() {
     assert_eq!(slices.iter().map(|slice| slice.passive_ms).sum::<i64>(), 5);
     assert_eq!(slices.iter().map(|slice| slice.idle_ms).sum::<i64>(), 11);
 }
+
+#[test]
+fn agent_wait_is_capped_by_non_active_time() {
+    let mut event = event(0, 60_000, 90_000, 150_000);
+
+    event.agent_ms = Some(600_000);
+    assert_eq!(event.agent_wait_ms(), 240_000);
+
+    event.agent_ms = Some(100_000);
+    assert_eq!(event.agent_wait_ms(), 100_000);
+
+    event.agent_ms = None;
+    assert_eq!(event.agent_wait_ms(), 0);
+
+    event.agent_ms = Some(-5);
+    assert_eq!(event.agent_wait_ms(), 0);
+}

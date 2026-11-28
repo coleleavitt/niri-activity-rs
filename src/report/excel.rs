@@ -278,6 +278,7 @@ pub fn export_xlsx_range(app: &App, range: TimeRange, path: &str) -> Result<(), 
         "Avg Workday Prod",
         &days_header,
         "Daily \u{0394}",
+        "Productive Engaged %",
     ];
 
     let daily_sheet = workbook.add_worksheet();
@@ -319,6 +320,13 @@ pub fn export_xlsx_range(app: &App, range: TimeRange, path: &str) -> Result<(), 
         };
         let prod_active_pct = if m.productive_ms > 0 {
             m.productive_active_ms as f64 / m.productive_ms as f64
+        } else {
+            0.0
+        };
+        let prod_engaged_pct = if m.productive_ms > 0 {
+            m.productive_active_ms
+                .saturating_add(m.productive_agent_wait_ms) as f64
+                / m.productive_ms as f64
         } else {
             0.0
         };
@@ -411,6 +419,11 @@ pub fn export_xlsx_range(app: &App, range: TimeRange, path: &str) -> Result<(), 
             .write_string_with_format(row, 12, fmt_delta_hms(delta_productive), delta_fmt)
             .map_err(xlsx_err)?;
 
+        // Productive Engaged % (col 13)
+        daily_sheet
+            .write_number_with_format(row, 13, prod_engaged_pct, pct_fmt)
+            .map_err(xlsx_err)?;
+
         row = row.saturating_add(1);
     }
 
@@ -431,6 +444,9 @@ pub fn export_xlsx_range(app: &App, range: TimeRange, path: &str) -> Result<(), 
         daily_total.productive_passive_ms = daily_total
             .productive_passive_ms
             .saturating_add(m.productive_passive_ms);
+        daily_total.productive_agent_wait_ms = daily_total
+            .productive_agent_wait_ms
+            .saturating_add(m.productive_agent_wait_ms);
     }
 
     // Calculate sum of truncated values to show truncation error.
@@ -464,6 +480,14 @@ pub fn export_xlsx_range(app: &App, range: TimeRange, path: &str) -> Result<(), 
     };
     let total_prod_active_pct = if daily_total.productive_ms > 0 {
         daily_total.productive_active_ms as f64 / daily_total.productive_ms as f64
+    } else {
+        0.0
+    };
+    let total_prod_engaged_pct = if daily_total.productive_ms > 0 {
+        daily_total
+            .productive_active_ms
+            .saturating_add(daily_total.productive_agent_wait_ms) as f64
+            / daily_total.productive_ms as f64
     } else {
         0.0
     };
@@ -536,6 +560,9 @@ pub fn export_xlsx_range(app: &App, range: TimeRange, path: &str) -> Result<(), 
     daily_sheet
         .write_number_with_format(row, 11, workdays as f64, &total_fmt)
         .map_err(xlsx_err)?;
+    daily_sheet
+        .write_number_with_format(row, 13, total_prod_engaged_pct, &total_pct_fmt)
+        .map_err(xlsx_err)?;
 
     // ── Feature 5: Freeze header row + autofilter ───────────────────────
     let last_data_row = row.saturating_sub(1); // row before TOTAL
@@ -569,6 +596,15 @@ pub fn export_xlsx_range(app: &App, range: TimeRange, path: &str) -> Result<(), 
 
         daily_sheet
             .add_conditional_format(1, 8, last_data_row, 8, &cond_active)
+            .map_err(xlsx_err)?;
+
+        let cond_engaged = ConditionalFormat3ColorScale::new()
+            .set_minimum_color(Color::RGB(0xF8696B)) // red
+            .set_midpoint_color(Color::RGB(0xFFEB84)) // yellow
+            .set_maximum_color(Color::RGB(0x63BE7B)); // green
+
+        daily_sheet
+            .add_conditional_format(1, 13, last_data_row, 13, &cond_engaged)
             .map_err(xlsx_err)?;
     }
     daily_sheet.autofit();

@@ -54,6 +54,15 @@ impl EventInterval {
         self.start_ms.saturating_add(self.total_ms())
     }
 
+    /// Passive or idle time covered by agent work, i.e. the user waiting on
+    /// an agent. Never exceeds the interval's non-active time.
+    pub(super) fn agent_wait_ms(&self) -> i64 {
+        self.agent_ms
+            .unwrap_or(0)
+            .max(0)
+            .min(self.passive_ms.saturating_add(self.idle_ms))
+    }
+
     pub(super) fn local_start(&self, config: &Config) -> Option<DateTime<FixedOffset>> {
         DateTime::<Utc>::from_timestamp_millis(self.start_ms).map(|utc| config.to_local(utc))
     }

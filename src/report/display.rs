@@ -78,6 +78,12 @@ pub fn show_metrics_range(app: &App, range: TimeRange) -> Result<(), Error> {
         fmt_duration(m.productive_active_ms).green(),
         pct(m.productive_active_ms, m.productive_ms).dimmed()
     );
+    let productive_engaged_ms = m.productive_active_ms + m.productive_agent_wait_ms;
+    println!(
+        "Productive Engaged:      {} {}",
+        fmt_duration(productive_engaged_ms).green().bold(),
+        pct(productive_engaged_ms, m.productive_ms).dimmed()
+    );
     println!(
         "Productive Passive:      {} {}",
         fmt_duration(m.productive_passive_ms).yellow(),
@@ -354,13 +360,22 @@ pub fn generate_report_range(app: &App, range: TimeRange) -> Result<(), Error> {
         } else {
             String::new()
         };
+        let state_note = if cat.agent_wait_ms > 0 {
+            format!(
+                "(active: {} · engaged: {})",
+                pct(cat.active_ms, cat.total_ms),
+                pct(cat.active_ms + cat.agent_wait_ms, cat.total_ms)
+            )
+        } else {
+            format!("(active: {})", pct(cat.active_ms, cat.total_ms))
+        };
         println!(
             "  {} {:<14} {} {} {}{}",
             icon,
             cat_label(cat.category),
             cat_bar(cat.category, filled),
             fmt_duration(cat.total_ms).bold(),
-            format!("(active: {})", pct(cat.active_ms, cat.total_ms)).dimmed(),
+            state_note.dimmed(),
             agent_note.cyan()
         );
     }
@@ -536,24 +551,26 @@ pub fn generate_report_range(app: &App, range: TimeRange) -> Result<(), Error> {
         section_header("── Daily Breakdown ───────────────────────────────────")
     );
     for d in &data.daily {
-        let active_pct_val = if d.total_ms > 0 {
-            d.active_ms as f64 / d.total_ms as f64 * 100.0
+        let engaged_ms = d.active_ms + d.agent_wait_ms;
+        let engaged_pct_val = if d.total_ms > 0 {
+            engaged_ms as f64 / d.total_ms as f64 * 100.0
         } else {
             0.0
         };
-        let active_str = pct(d.active_ms, d.total_ms);
-        let active_colored = if active_pct_val >= 60.0 {
-            active_str.green().to_string()
-        } else if active_pct_val >= 30.0 {
-            active_str.yellow().to_string()
+        let engaged_str = format!("{:>6}", pct(engaged_ms, d.total_ms));
+        let engaged_colored = if engaged_pct_val >= 60.0 {
+            engaged_str.green().to_string()
+        } else if engaged_pct_val >= 30.0 {
+            engaged_str.yellow().to_string()
         } else {
-            active_str.red().to_string()
+            engaged_str.red().to_string()
         };
         println!(
-            "  {}  {:>8}  active: {}  {:>5} keys  {} switches",
+            "  {}  {:>8}  active: {:>6}  engaged: {}  {:>5} keys  {} switches",
             d.date.dimmed(),
             fmt_duration(d.total_ms).bold(),
-            active_colored,
+            pct(d.active_ms, d.total_ms).dimmed(),
+            engaged_colored,
             d.keystrokes,
             d.switches
         );
@@ -564,17 +581,27 @@ pub fn generate_report_range(app: &App, range: TimeRange) -> Result<(), Error> {
             section_header("── Schedule ──────────────────────────────────────────")
         );
         println!(
-            "  {:<27} {:>8}  active: {:>6}  {:>5} keys",
+            "  {:<27} {:>8}  active: {:>6}  engaged: {:>6}  {:>5} keys",
             sched.work_label.green(),
             fmt_duration(sched.work_total_ms).bold(),
             pct(sched.work_active_ms, sched.work_total_ms).green(),
+            pct(
+                sched.work_active_ms + sched.work_agent_wait_ms,
+                sched.work_total_ms
+            )
+            .green(),
             sched.work_keys
         );
         println!(
-            "  {:<27} {:>8}  active: {:>6}  {:>5} keys",
+            "  {:<27} {:>8}  active: {:>6}  engaged: {:>6}  {:>5} keys",
             "After Hours:".yellow(),
             fmt_duration(sched.after_total_ms).bold(),
             pct(sched.after_active_ms, sched.after_total_ms).yellow(),
+            pct(
+                sched.after_active_ms + sched.after_agent_wait_ms,
+                sched.after_total_ms
+            )
+            .yellow(),
             sched.after_keys
         );
     }
@@ -825,6 +852,14 @@ fn print_agent_summary(data: &ReportData) {
         fmt_duration(data.agent_ms).cyan().bold(),
         format!("of {} measured", fmt_duration(measured_ms)).dimmed()
     );
+
+    if data.agent_wait_ms > 0 {
+        println!(
+            "  Waiting on agents:  {} {}",
+            fmt_duration(data.agent_wait_ms).cyan().bold(),
+            "of your idle/passive time had an agent working".dimmed()
+        );
+    }
 
     if data.agent_credited_ms > 0 {
         println!(

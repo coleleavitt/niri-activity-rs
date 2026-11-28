@@ -23,6 +23,7 @@ pub struct MetricsData {
     pub productive_active_ms: i64,
     pub productive_passive_ms: i64,
     pub productive_idle_ms: i64,
+    pub productive_agent_wait_ms: i64,
 }
 
 pub struct TimelineBucket {
@@ -52,6 +53,8 @@ pub struct CategoryBreakdown {
     /// Time in this category that overlapped an agent working. Overlaps the
     /// other figures rather than partitioning them.
     pub agent_ms: i64,
+    /// Passive or idle time spent while an agent was working.
+    pub agent_wait_ms: i64,
 }
 
 #[derive(Serialize)]
@@ -79,6 +82,7 @@ pub struct DailyBreakdown {
     pub date: String,
     pub total_ms: i64,
     pub active_ms: i64,
+    pub agent_wait_ms: i64,
     pub keystrokes: i64,
     pub switches: i64,
 }
@@ -138,9 +142,11 @@ pub struct ScheduleBreakdown {
     pub work_label: String,
     pub work_total_ms: i64,
     pub work_active_ms: i64,
+    pub work_agent_wait_ms: i64,
     pub work_keys: i64,
     pub after_total_ms: i64,
     pub after_active_ms: i64,
+    pub after_agent_wait_ms: i64,
     pub after_keys: i64,
 }
 
@@ -278,6 +284,9 @@ pub struct ReportData {
     /// Time in events recorded before agent tracking existed, where a zero
     /// `agent_ms` means "never measured" rather than "no agent ran".
     pub unmeasured_agent_ms: i64,
+    /// Passive or idle time that overlapped an agent working: the user was
+    /// waiting on an agent rather than away.
+    pub agent_wait_ms: i64,
     /// Agent time moved into `productive` from other categories. Zero when
     /// `agent_activity.counts_as_productive` is off.
     pub agent_credited_ms: i64,
@@ -310,4 +319,5 @@ pub(crate) struct Metrics {
     pub(crate) productive_active_ms: i64,
     pub(crate) productive_passive_ms: i64,
     pub(crate) productive_idle_ms: i64,
+    pub(crate) productive_agent_wait_ms: i64,
 }

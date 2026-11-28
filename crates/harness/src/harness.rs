@@ -123,13 +123,15 @@ impl Harness {
                 Signal::LogDir("~/.gjc/agent/sessions"),
             ],
             Harness::Jfc => &[
-                // Foreground and daemon logs beneath this root are appended during
-                // streaming and tool execution. The old ~/.jfc/audit path was
-                // project-relative in JFC and wrong for most working directories.
+                // Foreground and daemon logs beneath this root are appended
+                // during streaming and tool execution. The old ~/.jfc/audit
+                // path was project-relative in JFC and wrong for most working
+                // directories.
                 Signal::LogDir("~/.config/jfc/logs"),
                 // Keep the daemon subtree as an independent signal. A bounded
-                // root scan may truncate before reaching it, while last_activity
-                // must still observe recent background-agent writes.
+                // root scan may truncate before reaching it, while
+                // last_activity must still observe recent background-agent
+                // writes.
                 Signal::LogDir("~/.config/jfc/logs/daemon/agents"),
             ],
             Harness::Jcode => &[Signal::LogDir("~/.jcode/logs")],

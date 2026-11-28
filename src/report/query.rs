@@ -64,6 +64,7 @@ pub fn query_metrics_range(
         productive_active_ms: totals.productive_active_ms,
         productive_passive_ms: totals.productive_passive_ms,
         productive_idle_ms: totals.productive_idle_ms,
+        productive_agent_wait_ms: totals.productive_agent_wait_ms,
     })
 }
 
@@ -83,12 +84,22 @@ pub(crate) fn metrics_between(
         m.total_ms = m.total_ms.saturating_add(total);
 
         let credited = StateCredit::for_event(config, &event);
+        if event.category != Category::Productive {
+            let credited_wait = credited
+                .passive_ms
+                .saturating_add(credited.idle_ms)
+                .min(event.agent_wait_ms());
+            m.productive_agent_wait_ms = m.productive_agent_wait_ms.saturating_add(credited_wait);
+        }
         match event.category {
             Category::Productive => {
                 m.productive_ms = m.productive_ms.saturating_add(total);
                 m.productive_active_ms = m.productive_active_ms.saturating_add(event.active_ms);
                 m.productive_passive_ms = m.productive_passive_ms.saturating_add(event.passive_ms);
                 m.productive_idle_ms = m.productive_idle_ms.saturating_add(event.idle_ms);
+                m.productive_agent_wait_ms = m
+                    .productive_agent_wait_ms
+                    .saturating_add(event.agent_wait_ms());
             }
             Category::Unproductive => {
                 m.unproductive_ms = m.unproductive_ms.saturating_add(total - credited.total_ms);
@@ -187,16 +198,23 @@ fn reattribute_agent_time_with_credits(
     credits: &HashMap<Category, StateCredit>,
 ) -> Vec<CategoryBreakdown> {
     let mut credited = StateCredit::default();
+    let mut credited_wait_ms = 0i64;
     for cat in &mut categories {
         let credit = credits.get(&cat.category).copied().unwrap_or_default();
         if credit.total_ms == 0 {
             continue;
         }
         credited.add(credit);
+        let wait_ms = cat
+            .agent_wait_ms
+            .min(credit.passive_ms.saturating_add(credit.idle_ms))
+            .max(0);
+        credited_wait_ms = credited_wait_ms.saturating_add(wait_ms);
         cat.total_ms = cat.total_ms.saturating_sub(credit.total_ms);
         cat.active_ms = cat.active_ms.saturating_sub(credit.active_ms);
         cat.idle_ms = cat.idle_ms.saturating_sub(credit.idle_ms);
         cat.agent_ms = cat.agent_ms.saturating_sub(credit.total_ms);
+        cat.agent_wait_ms = cat.agent_wait_ms.saturating_sub(wait_ms);
     }
 
     if credited.total_ms == 0 {
@@ -211,6 +229,7 @@ fn reattribute_agent_time_with_credits(
         productive.active_ms = productive.active_ms.saturating_add(credited.active_ms);
         productive.idle_ms = productive.idle_ms.saturating_add(credited.idle_ms);
         productive.agent_ms = productive.agent_ms.saturating_add(credited.total_ms);
+        productive.agent_wait_ms = productive.agent_wait_ms.saturating_add(credited_wait_ms);
     } else {
         categories.push(CategoryBreakdown {
             category: Category::Productive,
@@ -218,6 +237,7 @@ fn reattribute_agent_time_with_credits(
             active_ms: credited.active_ms,
             idle_ms: credited.idle_ms,
             agent_ms: credited.total_ms,
+            agent_wait_ms: credited_wait_ms,
         });
     }
 
@@ -369,6 +389,7 @@ pub fn query_report_range(app: &App, range: TimeRange) -> Result<ReportData, Err
     let mut jiggler_count = 0i64;
     let mut agent_ms = 0i64;
     let mut unmeasured_agent_ms = 0i64;
+    let mut agent_wait_ms = 0i64;
     let mut category_map: HashMap<Category, CategoryBreakdown> = HashMap::new();
     let mut category_credits: HashMap<Category, StateCredit> = HashMap::new();
     let mut app_map: HashMap<(String, Category), AppBreakdown> = HashMap::new();
@@ -405,7 +426,11 @@ pub fn query_report_range(app: &App, range: TimeRange) -> Result<ReportData, Err
                 active_ms: 0,
                 idle_ms: 0,
                 agent_ms: 0,
+                agent_wait_ms: 0,
             });
+        let event_wait_ms = event.agent_wait_ms();
+        agent_wait_ms = agent_wait_ms.saturating_add(event_wait_ms);
+        category.agent_wait_ms = category.agent_wait_ms.saturating_add(event_wait_ms);
         category.total_ms = category.total_ms.saturating_add(event_total);
         category.active_ms = category.active_ms.saturating_add(event.active_ms);
         category.idle_ms = category.idle_ms.saturating_add(event.idle_ms);
@@ -482,10 +507,11 @@ pub fn query_report_range(app: &App, range: TimeRange) -> Result<ReportData, Err
     projects.sort_by_key(|project| std::cmp::Reverse(project.total_ms));
     projects.truncate(15);
 
-    let mut daily_map: std::collections::BTreeMap<String, (i64, i64, i64, i64)> =
+    let mut daily_map: std::collections::BTreeMap<String, (i64, i64, i64, i64, i64)> =
         std::collections::BTreeMap::new();
     let mut hourly: HashMap<u32, (i64, i64)> = HashMap::new();
     let mut schedule_totals = (0i64, 0i64, 0i64, 0i64, 0i64, 0i64);
+    let mut schedule_wait = (0i64, 0i64);
     for event in &events {
         if event.source_start_ms == event.start_ms
             // Reconstructed agent evidence has no observed focused window, so
@@ -494,7 +520,7 @@ pub fn query_report_range(app: &App, range: TimeRange) -> Result<ReportData, Err
             && let Some(timestamp) = event.local_start(&app.config)
         {
             let day = timestamp.format("%Y-%m-%d").to_string();
-            daily_map.entry(day).or_insert((0, 0, 0, 0)).3 += 1;
+            daily_map.entry(day).or_insert((0, 0, 0, 0, 0)).3 += 1;
         }
 
         for slice in event.minute_slices() {
@@ -503,10 +529,12 @@ pub fn query_report_range(app: &App, range: TimeRange) -> Result<ReportData, Err
             };
             let slice_total = slice.total_ms();
             let day = timestamp.format("%Y-%m-%d").to_string();
-            let daily = daily_map.entry(day).or_insert((0, 0, 0, 0));
+            let slice_wait = slice.agent_wait_ms();
+            let daily = daily_map.entry(day).or_insert((0, 0, 0, 0, 0));
             daily.0 = daily.0.saturating_add(slice_total);
             daily.1 = daily.1.saturating_add(slice.active_ms);
             daily.2 = daily.2.saturating_add(slice.keystrokes);
+            daily.4 = daily.4.saturating_add(slice_wait);
 
             let hour = hourly.entry(timestamp.hour()).or_insert((0, 0));
             hour.0 = hour.0.saturating_add(slice_total);
@@ -517,20 +545,23 @@ pub fn query_report_range(app: &App, range: TimeRange) -> Result<ReportData, Err
                     schedule_totals.0 = schedule_totals.0.saturating_add(slice_total);
                     schedule_totals.1 = schedule_totals.1.saturating_add(slice.active_ms);
                     schedule_totals.2 = schedule_totals.2.saturating_add(slice.keystrokes);
+                    schedule_wait.0 = schedule_wait.0.saturating_add(slice_wait);
                 } else {
                     schedule_totals.3 = schedule_totals.3.saturating_add(slice_total);
                     schedule_totals.4 = schedule_totals.4.saturating_add(slice.active_ms);
                     schedule_totals.5 = schedule_totals.5.saturating_add(slice.keystrokes);
+                    schedule_wait.1 = schedule_wait.1.saturating_add(slice_wait);
                 }
             }
         }
     }
     let daily: Vec<DailyBreakdown> = daily_map
         .into_iter()
-        .map(|(date, (t, a, k, s))| DailyBreakdown {
+        .map(|(date, (t, a, k, s, w))| DailyBreakdown {
             date,
             total_ms: t,
             active_ms: a,
+            agent_wait_ms: w,
             keystrokes: k,
             switches: s,
         })
@@ -555,9 +586,11 @@ pub fn query_report_range(app: &App, range: TimeRange) -> Result<ReportData, Err
             ),
             work_total_ms: schedule_totals.0,
             work_active_ms: schedule_totals.1,
+            work_agent_wait_ms: schedule_wait.0,
             work_keys: schedule_totals.2,
             after_total_ms: schedule_totals.3,
             after_active_ms: schedule_totals.4,
+            after_agent_wait_ms: schedule_wait.1,
             after_keys: schedule_totals.5,
         })
     } else {
@@ -585,6 +618,7 @@ pub fn query_report_range(app: &App, range: TimeRange) -> Result<ReportData, Err
         idle_ms,
         agent_ms,
         unmeasured_agent_ms,
+        agent_wait_ms,
         agent_credited_ms: credited_before,
         total_keys,
         total_clicks,
@@ -1435,6 +1469,7 @@ mod tests {
             active_ms: total_ms,
             idle_ms: 0,
             agent_ms,
+            agent_wait_ms: 0,
         }
     }
 
@@ -1501,6 +1536,7 @@ mod tests {
             active_ms: 60_000,
             idle_ms: 240_000,
             agent_ms: 300_000,
+            agent_wait_ms: 240_000,
         }];
 
         let out = reattribute_agent_time(&config_with_credit(true), input);

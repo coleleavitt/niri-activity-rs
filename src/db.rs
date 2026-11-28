@@ -1825,7 +1825,9 @@ mod tests {
         let recent = now.to_rfc3339();
         let mut conn = db_with_events(&[&recent]);
         let since = now.timestamp() - 3600;
-        backfill_agent_ms(&mut conn, since).expect("backfill");
+        let before = now.timestamp() - AGENT_HEAL_GRACE_SECS;
+        backfill_agent_ms_with_busy(&mut conn, since, before, &harness::BusyMinutes::default())
+            .expect("backfill");
         let null_count: i64 = conn
             .query_row(
                 "SELECT COUNT(*) FROM events WHERE agent_ms IS NULL",

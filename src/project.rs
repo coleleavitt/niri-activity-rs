@@ -209,7 +209,8 @@ pub fn detect_project_from_app_title(app_id: &str, title: &str) -> Option<String
     }
 
     match app_id {
-        // JetBrains IDEs: "project – file.rs" or "project [path] – file.rs – IDE Name"
+        // JetBrains IDEs: "project – file.rs" or "project [path] – file.rs –
+        // IDE Name"
         s if s.starts_with("jetbrains-") => parse_jetbrains_title(title),
 
         // VSCode: "file.rs - project - Visual Studio Code"

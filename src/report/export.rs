@@ -57,7 +57,7 @@ fn write_csv_range(app: &App, range: TimeRange, out: &mut dyn Write) -> Result<(
     let bounds = range.resolve(&app.config)?;
     writeln!(
         out,
-        "Date,Screen Time (h:mm:ss),Productive (h:mm:ss),Unproductive (h:mm:ss),Undefined (h:mm:ss),ProdActive (h:mm:ss),ProdPassive (h:mm:ss),Productive Ratio,Productive Active %"
+        "Date,Screen Time (h:mm:ss),Productive (h:mm:ss),Unproductive (h:mm:ss),Undefined (h:mm:ss),ProdActive (h:mm:ss),ProdPassive (h:mm:ss),Productive Ratio,Productive Active %,Productive Engaged %"
     )?;
     let mut date = bounds.start_date;
     let mut iterations = 0u32;
@@ -84,9 +84,19 @@ fn write_csv_range(app: &App, range: TimeRange, out: &mut dyn Write) -> Result<(
         } else {
             "0.0%".to_string()
         };
+        let prod_engaged_pct = if m.productive_ms > 0 {
+            format!(
+                "{:.1}%",
+                (m.productive_active_ms + m.productive_agent_wait_ms) as f64
+                    / m.productive_ms as f64
+                    * 100.0
+            )
+        } else {
+            "0.0%".to_string()
+        };
         writeln!(
             out,
-            "{},{},{},{},{},{},{},{},{}",
+            "{},{},{},{},{},{},{},{},{},{}",
             date,
             fmt_hms(m.total_ms),
             fmt_hms(m.productive_ms),
@@ -95,7 +105,8 @@ fn write_csv_range(app: &App, range: TimeRange, out: &mut dyn Write) -> Result<(
             fmt_hms(m.productive_active_ms),
             fmt_hms(m.productive_passive_ms),
             prod_ratio,
-            prod_active_pct
+            prod_active_pct,
+            prod_engaged_pct
         )?;
         date += chrono::Duration::days(1);
     }
